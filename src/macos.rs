@@ -1,0 +1,118 @@
+//! macOS plumbing: synthesize keystrokes, launch apps, run shell commands,
+//! read the frontmost app.
+
+use std::process::Command;
+
+use core_graphics::event::CGEvent;
+use core_graphics::event::CGEventFlags;
+use core_graphics::event::CGEventTapLocation;
+use core_graphics::event::EventField;
+use core_graphics::event::KeyCode;
+use core_graphics::event_source::CGEventSource;
+use core_graphics::event_source::CGEventSourceStateID;
+
+/// Tag stamped on events we synthesize, so our own tap ignores them.
+const MAGIC_TOKEN: i64 = 0x6D_616A_636E; // "majcn"
+
+/// True if `event` is one we synthesized (tagged in [`send_keystroke`]).
+pub fn is_synthetic(event: &CGEvent) -> bool {
+    event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == MAGIC_TOKEN
+}
+
+/// A set of modifier flags — a subset of `CGEventFlags`' bits; named in `flag::*`.
+pub type Mods = u64;
+
+/// A macOS virtual key code (`CGKeyCode`), e.g. `KeyCode::COMMAND`.
+pub type Key = u16;
+
+/// Short keymap-facing names for the `core-graphics` modifier flag bits.
+pub mod flag {
+    use super::Mods;
+    use core_graphics::event::CGEventFlags as F;
+    pub const NONE: Mods = 0;
+    pub const SHIFT: Mods = F::CGEventFlagShift.bits();
+    pub const CTRL: Mods = F::CGEventFlagControl.bits();
+    pub const OPT: Mods = F::CGEventFlagAlternate.bits();
+    pub const CMD: Mods = F::CGEventFlagCommand.bits();
+    pub const FN: Mods = F::CGEventFlagSecondaryFn.bits();
+}
+
+// Each modifier flag and the key code that produces it.
+const MOD_KEYS: [(Mods, Key); 4] = [
+    (flag::CMD, KeyCode::COMMAND),
+    (flag::SHIFT, KeyCode::SHIFT),
+    (flag::OPT, KeyCode::OPTION),
+    (flag::CTRL, KeyCode::CONTROL),
+];
+
+/// Press `code` under `mods`, pressing the modifier keys for real — apps like
+/// Slack need a live modifier, not just a flag. Modifiers already in `held` (the
+/// user's physical keys) are left untouched so we don't synthesize a release that
+/// desyncs their state; the flag still rides on every event.
+pub fn send_keystroke(code: Key, mods: Mods, held: Mods) {
+    // A private source ignores the user's physically-held keys; events are tagged
+    // with MAGIC_TOKEN so our own tap skips them, and freed on drop.
+    let post = |code: Key, down: bool, flags: Mods| {
+        let Ok(src) = CGEventSource::new(CGEventSourceStateID::Private) else { return };
+        if let Ok(ev) = CGEvent::new_keyboard_event(src, code, down) {
+            ev.set_flags(CGEventFlags::from_bits_truncate(flags));
+            ev.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MAGIC_TOKEN);
+            ev.post(CGEventTapLocation::HID);
+        }
+    };
+
+    let mut flags: Mods = 0;
+    for (bit, mk) in MOD_KEYS {
+        if mods & bit != 0 {
+            flags |= bit;
+            if held & bit == 0 {
+                post(mk, true, flags);
+            }
+        }
+    }
+    post(code, true, flags);
+    post(code, false, flags);
+    for &(bit, mk) in MOD_KEYS.iter().rev() {
+        if mods & bit != 0 && held & bit == 0 {
+            flags &= !bit;
+            post(mk, false, flags);
+        }
+    }
+}
+
+pub fn launch(app: &str) {
+    log::debug!("launch {app}");
+    let _ = Command::new("open").arg("-a").arg(app).spawn();
+}
+
+pub fn open_url(url: &str) {
+    log::debug!("openUrl {url}");
+    let _ = Command::new("open").arg("-g").arg(url).spawn();
+}
+
+pub fn shell(cmd: &str) {
+    log::debug!("shell: {cmd}");
+    let _ = Command::new("sh").arg("-c").arg(cmd).spawn();
+}
+
+/// Bundle id of the frontmost app, e.g. "com.apple.Terminal".
+/// `[[NSWorkspace sharedWorkspace] frontmostApplication].bundleIdentifier` via the
+/// bare objc2 runtime (so we avoid the objc2-app-kit crate family). Messaging nil
+/// returns nil, so a single guard on the final C string covers no-frontmost-app.
+pub fn frontmost() -> String {
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use std::ffi::{CStr, c_char};
+
+    autoreleasepool(|_| unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let app: *mut AnyObject = msg_send![workspace, frontmostApplication];
+        let bundle: *mut AnyObject = msg_send![app, bundleIdentifier];
+        let utf8: *const c_char = msg_send![bundle, UTF8String];
+        if utf8.is_null() {
+            return String::new();
+        }
+        CStr::from_ptr(utf8).to_string_lossy().into_owned()
+    })
+}
