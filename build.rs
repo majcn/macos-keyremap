@@ -8,13 +8,13 @@
 //! are compiled into per-trigger lookup tables (NAV_*); modifier-only triggers
 //! (e.g. Fn+Ctrl) become chords.
 
-use toml::Value;
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
+use toml::Value;
 
-fn lit(s: &str) -> String {
+// Wrap a string as an escaped Rust string literal: world"s -> "world\"s".
+fn quote_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t"))
 }
 
@@ -64,54 +64,58 @@ fn is_chord(trig: &str) -> bool {
 }
 
 // "Cmd+Shift+[" -> ("CMD | SHIFT", "KeyCode::ANSI_LEFT_BRACKET")
-fn key_chord(s: &str) -> (String, String) {
+fn split_combo(s: &str) -> (String, String) {
     let parts: Vec<&str> = s.split('+').collect();
-    let key = parts[parts.len() - 1];
-    (mods_expr(&parts[..parts.len() - 1]), format!("KeyCode::{}", key_name(key)))
+    let (key, mods) = parts.split_last().unwrap();
+    (mods_expr(mods), format!("KeyCode::{}", key_name(key)))
 }
 
 // "Fn+Ctrl" -> "FN | CTRL"
-fn mod_chord(s: &str) -> String {
+fn chord_mods(s: &str) -> String {
     mods_expr(&s.split('+').collect::<Vec<_>>())
 }
 
-// Valid ident suffix for a trigger: "Cmd+[" -> "CMD_LBRACKET"
+// Valid ident suffix for a trigger: "Cmd+[" -> "CMD_ANSI_LEFT_BRACKET"
 fn nav_suffix(s: &str) -> String {
     let parts: Vec<&str> = s.split('+').collect();
-    let key = parts[parts.len() - 1];
-    let mut out: Vec<&str> = parts[..parts.len() - 1].to_vec();
-    out.push(key_name(key));
-    out.join("_").to_uppercase()
+    let (key, mods) = parts.split_last().unwrap();
+    let mut tokens = mods.to_vec();
+    tokens.push(key_name(key));
+    tokens.join("_").to_uppercase()
 }
 
-// launch/shell action -> Action::* expression.
-fn action(v: &Value) -> String {
-    let obj = v.as_table().unwrap_or_else(|| panic!("action must be a table: {v}"));
-    if let Some(a) = obj.get("launch").and_then(Value::as_str) {
-        format!("Action::Launch({})", lit(a))
-    } else if let Some(u) = obj.get("url").and_then(Value::as_str) {
-        format!("Action::OpenUrl({})", lit(u))
-    } else if let Some(c) = obj.get("shell").and_then(Value::as_str) {
-        format!("Action::Shell({})", lit(c))
-    } else if let Some(c) = obj.get("send").and_then(Value::as_str) {
-        let (m, k) = key_chord(c);
-        format!("Action::Send(&[(\"global\", {k}, {m})])")
+// launch/url/shell/send action -> Action::* expression.
+fn action(value: &Value) -> String {
+    let obj = value.as_table().unwrap_or_else(|| panic!("action must be a table: {value}"));
+    let field = |name| obj.get(name).and_then(Value::as_str);
+    if let Some(app) = field("launch") {
+        format!("Action::Launch({})", quote_str(app))
+    } else if let Some(url) = field("url") {
+        format!("Action::OpenUrl({})", quote_str(url))
+    } else if let Some(cmd) = field("shell") {
+        format!("Action::Shell({})", quote_str(cmd))
+    } else if let Some(combo) = field("send") {
+        let (mods, key) = split_combo(combo);
+        format!("Action::Send(&[({}, {key}, {mods})])", quote_str("global"))
     } else {
-        panic!("expected a launch/url/shell/send action: {v}");
+        panic!("expected a launch/url/shell/send action: {value}");
     }
 }
 
-fn action_label(v: &Value) -> String {
-    let obj = v.as_table().unwrap();
-    if let Some(a) = obj.get("launch").and_then(Value::as_str) {
-        format!("launch {a}")
-    } else if let Some(u) = obj.get("url").and_then(Value::as_str) {
-        format!("open {u}")
-    } else if let Some(c) = obj.get("shell").and_then(Value::as_str) {
-        let short: String = c.chars().take(48).collect();
-        format!("shell: {short}{}", if c.chars().count() > 48 { "…" } else { "" })
-    } else if let Some(s) = obj.get("send").and_then(Value::as_str) {
-        s.to_string()
+// Human-readable one-liner for the startup banner.
+fn action_label(value: &Value) -> String {
+    let obj = value.as_table().unwrap();
+    let field = |name| obj.get(name).and_then(Value::as_str);
+    if let Some(app) = field("launch") {
+        format!("launch {app}")
+    } else if let Some(url) = field("url") {
+        format!("open {url}")
+    } else if let Some(cmd) = field("shell") {
+        let head: String = cmd.chars().take(48).collect();
+        let ellipsis = if cmd.chars().count() > 48 { "…" } else { "" };
+        format!("shell: {head}{ellipsis}")
+    } else if let Some(combo) = field("send") {
+        combo.to_string()
     } else {
         "?".into()
     }
@@ -122,92 +126,97 @@ fn send_of<'a>(block: &'a Value, trig: &str) -> Option<&'a str> {
     block.get(trig).and_then(|a| a.get("send")).and_then(Value::as_str)
 }
 
+fn table(decl: &str, rows: impl IntoIterator<Item = String>) -> String {
+    let body: String = rows.into_iter().map(|row| format!("    {row},\n")).collect();
+    format!("{decl} = &[\n{body}];\n")
+}
+
 fn main() {
+    // === Cargo directives ===
     // CoreGraphics/CoreFoundation are linked by the core-graphics/core-foundation
     // crates; AppKit isn't linked by anything else, so we do it (NSWorkspace).
     println!("cargo:rustc-link-lib=framework=AppKit");
+    println!("cargo:rerun-if-changed=keymap.toml");
 
+    // === Parse keymap.toml ===
     let cfg: Value = toml::from_str(include_str!("keymap.toml")).expect("invalid keymap.toml");
-    let top = cfg.as_table().expect("keymap.toml must be a table");
+    let root = cfg.as_table().expect("keymap.toml must be a table");
 
     // App blocks: every top-level table; "global" is the base layer.
-    let apps: Vec<(&str, &Value)> = top.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    let apps: Vec<(&str, &Value)> = root.iter().map(|(k, v)| (k.as_str(), v)).collect();
     let global = &cfg["global"];
 
-    // Union of every trigger any block defines.
-    let mut triggers: BTreeSet<&str> = BTreeSet::new();
-    for (_, block) in &apps {
-        if let Some(m) = block.as_table() {
-            triggers.extend(m.keys().map(String::as_str));
-        }
-    }
+    // Every trigger any block defines, deduplicated and sorted.
+    let triggers: BTreeSet<&str> = apps
+        .iter()
+        .filter_map(|(_, block)| block.as_table())
+        .flat_map(|block| block.keys().map(String::as_str))
+        .collect();
 
-    // Find an action object for a trigger (global preferred).
+    // === Lookups shared by the codegen sections ===
+    // An action for a trigger, preferring the global layer.
     let action_of = |trig: &str| -> &Value {
         global
             .get(trig)
-            .or_else(|| apps.iter().find_map(|(_, b)| b.get(trig)))
+            .or_else(|| apps.iter().find_map(|(_, block)| block.get(trig)))
             .unwrap_or_else(|| panic!("no action for {trig}"))
     };
+    let keys = || triggers.iter().filter(|t| !is_chord(t));
+    let chords = || triggers.iter().filter(|t| is_chord(t));
 
-    let mut o = String::new();
+    // === Codegen: NAV_* send tables ===
+    // One table per send trigger; the "global" row is the fallback.
+    let nav_tables: String = keys()
+        .filter_map(|trig| {
+            let rows: Vec<String> = apps
+                .iter()
+                .filter_map(|(app, block)| send_of(block, trig).map(|send| (*app, send)))
+                .map(|(app, send)| {
+                    let (mods, key) = split_combo(send);
+                    format!("({}, {key}, {mods})", quote_str(app))
+                })
+                .collect();
+            let decl = format!("const NAV_{}: &[(&str, Key, Mods)]", nav_suffix(trig));
+            (!rows.is_empty()).then(|| table(&decl, rows))
+        })
+        .collect();
 
-    // Per-trigger send tables (NAV_*). The "global" row is the fallback.
-    for trig in &triggers {
-        if is_chord(trig) {
-            continue;
-        }
-        let rows: Vec<(&str, &str)> = apps.iter().filter_map(|(app, b)| send_of(b, trig).map(|s| (*app, s))).collect();
-        if rows.is_empty() {
-            continue;
-        }
-        writeln!(o, "const NAV_{}: &[(&str, Key, Mods)] = &[", nav_suffix(trig)).unwrap();
-        for (app, send) in rows {
-            let (m, k) = key_chord(send);
-            writeln!(o, "    ({}, {k}, {m}),", lit(app)).unwrap();
-        }
-        writeln!(o, "];").unwrap();
-    }
+    // === Codegen: KEY_RULES ===
+    // Send triggers dispatch to their NAV table; others run launch/shell.
+    let key_rules = table(
+        "const KEY_RULES: &[(Mods, Key, Action)]",
+        keys().map(|trig| {
+            let (mods, key) = split_combo(trig);
+            if apps.iter().any(|(_, block)| send_of(block, trig).is_some()) {
+                format!("({mods}, {key}, Action::Send(NAV_{}))", nav_suffix(trig))
+            } else {
+                format!("({mods}, {key}, {})", action(action_of(trig)))
+            }
+        }),
+    );
 
-    // Key rules: send triggers dispatch to their NAV table; others run launch/shell.
-    writeln!(o, "const KEY_RULES: &[(Mods, Key, Action)] = &[").unwrap();
-    for trig in &triggers {
-        if is_chord(trig) {
-            continue;
-        }
-        let (m, k) = key_chord(trig);
-        if apps.iter().any(|(_, b)| send_of(b, trig).is_some()) {
-            writeln!(o, "    ({m}, {k}, Action::Send(NAV_{})),", nav_suffix(trig)).unwrap();
-        } else {
-            writeln!(o, "    ({m}, {k}, {}),", action(action_of(trig))).unwrap();
-        }
-    }
-    writeln!(o, "];").unwrap();
+    // === Codegen: CHORDS ===
+    // Modifier-only triggers.
+    let chord_rules = table(
+        "const CHORDS: &[(Mods, Action)]",
+        chords().map(|trig| format!("({}, {})", chord_mods(trig), action(action_of(trig)))),
+    );
 
-    // Modifier-only triggers = chords.
-    writeln!(o, "const CHORDS: &[(Mods, Action)] = &[").unwrap();
-    for trig in &triggers {
-        if is_chord(trig) {
-            writeln!(o, "    ({}, {}),", mod_chord(trig), action(action_of(trig))).unwrap();
-        }
-    }
-    writeln!(o, "];").unwrap();
-
-    // --- startup summary (global first, then apps) ---
-    let mut s = String::from("keyremap — shortcuts (from keymap.toml):\n");
+    // === Codegen: SUMMARY banner ===
+    // Global layer first, then each app's overrides.
     let mut ordered: Vec<&(&str, &Value)> = apps.iter().collect();
     ordered.sort_by_key(|(app, _)| (*app != "global", *app));
+    let mut banner = String::from("keyremap — shortcuts (from keymap.toml):\n");
     for (app, block) in ordered {
-        writeln!(s, "  {app}:").unwrap();
-        if let Some(m) = block.as_table() {
-            for (trig, act) in m {
-                writeln!(s, "    {trig:<12} → {}", action_label(act)).unwrap();
-            }
+        banner += &format!("  {app}:\n");
+        for (trig, act) in block.as_table().into_iter().flatten() {
+            banner += &format!("    {trig:<12} → {}\n", action_label(act));
         }
     }
-    writeln!(o, "pub const SUMMARY: &str = {};", lit(&s)).unwrap();
+    let summary = format!("pub const SUMMARY: &str = {};\n", quote_str(&banner));
 
+    // === Write generated source ===
+    let generated = format!("{nav_tables}{key_rules}{chord_rules}{summary}");
     let dest = Path::new(&std::env::var("OUT_DIR").unwrap()).join("keymap.rs");
-    fs::write(dest, o).unwrap();
-    println!("cargo:rerun-if-changed=keymap.toml");
+    fs::write(dest, generated).unwrap();
 }
