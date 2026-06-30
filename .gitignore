@@ -1,0 +1,8 @@
+# Compiled output
+/target
+
+# Backtraces
+*.rs.bk
+
+# macOS
+.DS_Store

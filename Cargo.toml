@@ -1,0 +1,19 @@
+[package]
+name = "keyremap"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "keyremap"
+path = "src/main.rs"
+
+[dependencies]
+objc2 = "0.6"                # message NSWorkspace for the frontmost app (AppKit linked in build.rs)
+core-graphics = "0.25"       # CGEventTap, CGEvent, key codes, flags
+core-foundation = "0.10"     # CFRunLoop
+log = "0.4"
+env_logger = { version = "0.11", default-features = false }
+
+[build-dependencies]
+toml = { version = "0.8", features = ["preserve_order"] }
