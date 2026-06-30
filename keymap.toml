@@ -1,0 +1,68 @@
+# keyremap shortcuts — the only file you edit. Compiled by build.rs at build time.
+#
+# Layout: one table per app (section header = bundle id). `[global]` is the base
+# layer that applies everywhere; per-app blocks override it.
+#   trigger = action     where  trigger = "Mod+...+Key"
+# Mods: Cmd Option Ctrl Shift Fn.   Keys: key::* names + [ ] - \ ` 1 2 3 Left Right Tab
+# Actions: { launch = "App" } | { shell = "cmd" } | { send = "Mod+Key" } | { url = "..." }
+#   send + `hold = true`: keep the sent modifiers down until the trigger's are
+#   released (for Ctrl+Tab-style switchers: hold Cmd, tap ` repeatedly).
+#
+# A modifier-only trigger (e.g. "Fn+Ctrl") is a chord.
+# A `send` trigger with no `[global]` entry is passed through for apps that don't
+# define it (e.g. "Cmd+[" only remapped in Terminal).
+
+[global]
+"Option+1"  = { launch = "Zen" }
+"Option+2"  = { launch = "Finder" }
+"Option+3"  = { launch = "Terminal" }
+"Fn+Ctrl"   = { url = "rectangle://execute-action?name=maximize" }
+"F13"       = { send = "Cmd+[" }
+"F14"       = { send = "Cmd+]" }
+
+["com.apple.Terminal"]
+"F13"   = { send = "Cmd+Shift+[" }
+"F14"   = { send = "Cmd+Shift+]" }
+"Cmd+[" = { send = "Cmd+Shift+[" }
+"Cmd+]" = { send = "Cmd+Shift+]" }
+
+["com.rambox"]
+"F13"   = { send = "Cmd+Left" }
+"F14"   = { send = "Cmd+Right" }
+"Cmd+[" = { send = "Cmd+Left" }
+"Cmd+]" = { send = "Cmd+Right" }
+
+["com.DanPristupov.Fork"]
+"F13"   = { send = "Ctrl+Shift+Tab" }
+"F14"   = { send = "Ctrl+Tab" }
+"Cmd+[" = { send = "Ctrl+Shift+Tab" }
+"Cmd+]" = { send = "Ctrl+Tab" }
+
+["md.obsidian"]
+"F13"   = { send = "Cmd+Option+Left" }
+"F14"   = { send = "Cmd+Option+Right" }
+"Cmd+[" = { send = "Cmd+Option+Left" }
+"Cmd+]" = { send = "Cmd+Option+Right" }
+
+["com.tinyspeck.slackmacgap"]
+"F13" = { send = "Cmd+[" }
+"F14" = { send = "Cmd+]" }
+
+["company.thebrowser.Browser"]
+"F13" = { send = "Cmd+[" }
+"F14" = { send = "Cmd+]" }
+
+["com.microsoft.VSCode"]
+"F13"   = { send = "Ctrl+-" }
+"F14"   = { send = "Ctrl+Shift+-" }
+"Cmd+[" = { send = "Ctrl+-" }
+"Cmd+]" = { send = "Ctrl+Shift+-" }
+
+["app.zen-browser.zen"]
+"Cmd+`" = { send = "Ctrl+Tab", hold = true }
+
+["com.todesktop.230313mzl4w4u92"]
+"F13"   = { send = "Ctrl+-" }
+"F14"   = { send = "Ctrl+Shift+-" }
+"Cmd+[" = { send = "Ctrl+-" }
+"Cmd+]" = { send = "Ctrl+Shift+-" }
