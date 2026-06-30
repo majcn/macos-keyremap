@@ -105,6 +105,8 @@ fn action_label(v: &Value) -> String {
     let obj = v.as_table().unwrap();
     if let Some(a) = obj.get("launch").and_then(Value::as_str) {
         format!("launch {a}")
+    } else if let Some(u) = obj.get("url").and_then(Value::as_str) {
+        format!("open {u}")
     } else if let Some(c) = obj.get("shell").and_then(Value::as_str) {
         let short: String = c.chars().take(48).collect();
         format!("shell: {short}{}", if c.chars().count() > 48 { "…" } else { "" })
