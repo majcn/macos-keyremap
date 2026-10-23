@@ -50,6 +50,8 @@ pub fn on_key_down(code: Key, flags: Mods) -> bool {
 }
 
 pub fn on_flags_changed(flags: Mods) {
+    static FIRED: AtomicU32 = AtomicU32::new(0); // one bit per chord, fire-once
+
     let held = HELD.load(Ordering::Relaxed);
     let anchor = ANCHOR.load(Ordering::Relaxed);
     if held != 0 && flags & anchor != anchor {
@@ -58,7 +60,6 @@ pub fn on_flags_changed(flags: Mods) {
         macos::release_mods(held);
     }
 
-    static FIRED: AtomicU32 = AtomicU32::new(0); // one bit per chord, fire-once
     let mods = flags & (CMD | OPT | CTRL | SHIFT | FN) & !HELD.load(Ordering::Relaxed);
     for (i, (m, act)) in CHORDS.iter().enumerate() {
         let bit = 1u32 << i;
@@ -88,7 +89,7 @@ fn run(act: &Action, held: Mods) -> bool {
 
 /// Send this trigger's keystroke for the frontmost app (app row wins, else
 /// "global"). Returns false when nothing matches, so the original key passes through.
-fn send_for_frontmost(table: &[(&str, Key, Mods, Hold)], held: Mods) -> bool {
+fn send_for_frontmost(table: &[(&str, Key, Mods, Hold)], user: Mods) -> bool {
     let mut global: Option<(Key, Mods, Hold)> = None;
     let mut front: Option<String> = None;
     for &(bundle, code, mods, hold) in table {
@@ -96,14 +97,14 @@ fn send_for_frontmost(table: &[(&str, Key, Mods, Hold)], held: Mods) -> bool {
             global = Some((code, mods, hold));
         } else if bundle == front.get_or_insert_with(macos::frontmost).as_str() {
             log::debug!("{bundle} → key {code:#x} mods {mods:#x}");
-            send(code, mods, hold, held);
+            send(code, mods, hold, user);
             return true;
         }
     }
     match global {
         Some((code, mods, hold)) => {
             log::debug!("global → key {code:#x} mods {mods:#x}");
-            send(code, mods, hold, held);
+            send(code, mods, hold, user);
             true
         }
         None => false,
@@ -112,13 +113,13 @@ fn send_for_frontmost(table: &[(&str, Key, Mods, Hold)], held: Mods) -> bool {
 
 // `user` = the trigger's modifiers the user is physically holding.
 fn send(code: Key, mods: Mods, hold: Hold, user: Mods) {
-    let held = HELD.load(Ordering::Relaxed);
+    let ours = HELD.load(Ordering::Relaxed);
     // Shift alone doesn't anchor: releasing it mid-cycle shouldn't end the hold.
     let anchor = user & !SHIFT;
     let keep = hold && anchor != 0;
-    macos::send_keystroke(code, mods, user | held, keep);
+    macos::send_keystroke(code, mods, user | ours, keep);
     if keep {
-        HELD.store(held | (mods & !user), Ordering::Relaxed);
+        HELD.store(ours | (mods & !user), Ordering::Relaxed);
         ANCHOR.store(anchor, Ordering::Relaxed);
     }
 }
