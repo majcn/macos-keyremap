@@ -37,6 +37,7 @@ fn key_name(tok: &str) -> &str {
         "]" => "ANSI_RIGHT_BRACKET",
         "-" => "ANSI_MINUS",
         "\\" => "ANSI_BACKSLASH",
+        "`" => "ANSI_GRAVE",
         "1" => "ANSI_1",
         "2" => "ANSI_2",
         "3" => "ANSI_3",
@@ -96,7 +97,7 @@ fn action(value: &Value) -> String {
         format!("Action::Shell({})", quote_str(cmd))
     } else if let Some(combo) = field("send") {
         let (mods, key) = split_combo(combo);
-        format!("Action::Send(&[({}, {key}, {mods})])", quote_str("global"))
+        format!("Action::Send(&[({}, {key}, {mods}, {})])", quote_str("global"), hold_of(obj))
     } else {
         panic!("expected a launch/url/shell/send action: {value}");
     }
@@ -115,10 +116,16 @@ fn action_label(value: &Value) -> String {
         let ellipsis = if cmd.chars().count() > 48 { "…" } else { "" };
         format!("shell: {head}{ellipsis}")
     } else if let Some(combo) = field("send") {
-        combo.to_string()
+        let hold = if hold_of(obj) { " (hold)" } else { "" };
+        format!("{combo}{hold}")
     } else {
         "?".into()
     }
+}
+
+// `hold = true` on a send: keep its modifiers down while the trigger's are held.
+fn hold_of(obj: &toml::map::Map<String, Value>) -> bool {
+    obj.get("hold").and_then(Value::as_bool).unwrap_or(false)
 }
 
 // The send string for (block, trigger), if that entry is a send action.
@@ -170,13 +177,14 @@ fn main() {
         .filter_map(|trig| {
             let rows: Vec<String> = apps
                 .iter()
-                .filter_map(|(app, block)| send_of(block, trig).map(|send| (*app, send)))
-                .map(|(app, send)| {
+                .filter_map(|(app, block)| send_of(block, trig).map(|send| (*app, block, send)))
+                .map(|(app, block, send)| {
                     let (mods, key) = split_combo(send);
-                    format!("({}, {key}, {mods})", quote_str(app))
+                    let hold = hold_of(block[trig].as_table().unwrap());
+                    format!("({}, {key}, {mods}, {hold})", quote_str(app))
                 })
                 .collect();
-            let decl = format!("const NAV_{}: &[(&str, Key, Mods)]", nav_suffix(trig));
+            let decl = format!("const NAV_{}: &[(&str, Key, Mods, Hold)]", nav_suffix(trig));
             (!rows.is_empty()).then(|| table(&decl, rows))
         })
         .collect();

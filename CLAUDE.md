@@ -30,7 +30,7 @@ One table per app: `[global]` is the base layer, bundle-ids override it.
 ```
 
 - **Trigger / send value**: `"Mod+...+Key"`. Mods: `Cmd Option Ctrl Shift Fn`.
-  Keys: `key::*` names plus `[ ] - \ 1 2 3 Left Right` (add more in `build.rs`).
+  Keys: `key::*` names plus `[ ] - \ 1 2 3 Left Right Tab`, ``` ` ``` (add more in `build.rs`).
 - **Actions**: `{ launch }`, `{ shell }`, `{ send }`, `{ url }`.
 - A `send` trigger with no `[global]` row passes through for apps that don't define it.
 - Bundle-id headers contain dots → quote the whole key (`["com.apple.Terminal"]`),

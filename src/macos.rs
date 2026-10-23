@@ -45,22 +45,23 @@ const MOD_KEYS: [(Mods, Key); 4] = [
     (flag::CTRL, KeyCode::CONTROL),
 ];
 
+// Post one key event from a private source (ignores the user's physically-held
+// keys), tagged with MAGIC_TOKEN so our own tap skips it; freed on drop.
+fn post(code: Key, down: bool, flags: Mods) {
+    let Ok(src) = CGEventSource::new(CGEventSourceStateID::Private) else { return };
+    if let Ok(ev) = CGEvent::new_keyboard_event(src, code, down) {
+        ev.set_flags(CGEventFlags::from_bits_truncate(flags));
+        ev.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MAGIC_TOKEN);
+        ev.post(CGEventTapLocation::HID);
+    }
+}
+
 /// Press `code` under `mods`, pressing the modifier keys for real — apps like
 /// Slack need a live modifier, not just a flag. Modifiers already in `held` (the
 /// user's physical keys) are left untouched so we don't synthesize a release that
-/// desyncs their state; the flag still rides on every event.
-pub fn send_keystroke(code: Key, mods: Mods, held: Mods) {
-    // A private source ignores the user's physically-held keys; events are tagged
-    // with MAGIC_TOKEN so our own tap skips them, and freed on drop.
-    let post = |code: Key, down: bool, flags: Mods| {
-        let Ok(src) = CGEventSource::new(CGEventSourceStateID::Private) else { return };
-        if let Ok(ev) = CGEvent::new_keyboard_event(src, code, down) {
-            ev.set_flags(CGEventFlags::from_bits_truncate(flags));
-            ev.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, MAGIC_TOKEN);
-            ev.post(CGEventTapLocation::HID);
-        }
-    };
-
+/// desyncs their state; the flag still rides on every event. With `keep`, the
+/// modifiers we pressed stay down until [`release_mods`].
+pub fn send_keystroke(code: Key, mods: Mods, held: Mods, keep: bool) {
     let mut flags: Mods = 0;
     for (bit, mk) in MOD_KEYS {
         if mods & bit != 0 {
@@ -72,8 +73,22 @@ pub fn send_keystroke(code: Key, mods: Mods, held: Mods) {
     }
     post(code, true, flags);
     post(code, false, flags);
+    if keep {
+        return;
+    }
     for &(bit, mk) in MOD_KEYS.iter().rev() {
         if mods & bit != 0 && held & bit == 0 {
+            flags &= !bit;
+            post(mk, false, flags);
+        }
+    }
+}
+
+/// Release modifiers a `keep` [`send_keystroke`] left pressed.
+pub fn release_mods(mods: Mods) {
+    let mut flags = mods;
+    for &(bit, mk) in MOD_KEYS.iter().rev() {
+        if mods & bit != 0 {
             flags &= !bit;
             post(mk, false, flags);
         }
