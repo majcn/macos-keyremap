@@ -101,9 +101,19 @@ fn rule_suffix((mods, key): &Trigger) -> String {
     suffix
 }
 
+// Each action kind's fields; the first one names the kind.
+const ACTION_FIELDS: &[&[&str]] =
+    &[&["launch"], &["url"], &["shell"], &["send", "hold"], &["before", "after", "delay_ms"]];
+
 // launch/url/shell/send/before+after action -> Action::* expression.
 fn action(value: &Value) -> String {
     let obj = value.as_table().unwrap_or_else(|| panic!("action must be a table: {value}"));
+    // Reject typos (`dealy_ms`) and mixed kinds instead of silently ignoring them.
+    if let Some(fields) = ACTION_FIELDS.iter().find(|fields| obj.contains_key(fields[0]))
+        && let Some(bad) = obj.keys().find(|k| !fields.contains(&k.as_str()))
+    {
+        panic!("unknown field `{bad}` in {value}");
+    }
     let field = |name| obj.get(name).and_then(Value::as_str);
     if let Some(app) = field("launch") {
         format!("Action::Launch({})", quote_str(app))
