@@ -8,7 +8,7 @@
 //! compiled into a per-trigger table of (block, action) rows (RULES_*), picked by
 //! frontmost app at runtime; modifier-only triggers (e.g. Fn+Ctrl) become chords.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use toml::Value;
@@ -49,15 +49,16 @@ fn key_name(tok: &str) -> &str {
     }
 }
 
+// Sorted + deduped, so "Cmd+Shift" and "Shift+Cmd" give the same expression.
 fn mods_expr(mods: &[&str]) -> String {
     if mods.is_empty() {
-        "NONE".into()
-    } else {
-        mods.iter()
-            .map(|m| mod_name(m).unwrap_or_else(|| panic!("not a modifier token: {m}")))
-            .collect::<Vec<_>>()
-            .join(" | ")
+        return "NONE".into();
     }
+    let mut names: Vec<&str> =
+        mods.iter().map(|m| mod_name(m).unwrap_or_else(|| panic!("not a modifier token: {m}"))).collect();
+    names.sort_unstable();
+    names.dedup();
+    names.join(" | ")
 }
 
 // A trigger with no key part — all tokens are modifiers (e.g. "Fn+Ctrl").
@@ -72,18 +73,32 @@ fn split_combo(s: &str) -> (String, String) {
     (mods_expr(mods), format!("KeyCode::{}", key_name(key)))
 }
 
-// "Fn+Ctrl" -> "FN | CTRL"
+// "Fn+Ctrl" -> "CTRL | FN"
 fn chord_mods(s: &str) -> String {
     mods_expr(&s.split('+').collect::<Vec<_>>())
 }
 
-// Valid ident suffix for a trigger: "Cmd+[" -> "CMD_ANSI_LEFT_BRACKET"
-fn rule_suffix(s: &str) -> String {
-    let parts: Vec<&str> = s.split('+').collect();
-    let (key, mods) = parts.split_last().unwrap();
-    let mut tokens = mods.to_vec();
-    tokens.push(key_name(key));
-    tokens.join("_").to_uppercase()
+// A trigger as what it matches: (mods expr, Some(KeyCode::*) or None for a chord).
+// "Opt+1" / "Option+1" or "Cmd+Shift+T" / "Shift+Cmd+T" give the same Trigger.
+type Trigger = (String, Option<String>);
+
+fn parse_trigger(trig: &str) -> Trigger {
+    if is_chord(trig) {
+        (chord_mods(trig), None)
+    } else {
+        let (mods, key) = split_combo(trig);
+        (mods, Some(key))
+    }
+}
+
+// Valid ident suffix for a trigger: (CMD | SHIFT, KeyCode::ANSI_T) -> "CMD_SHIFT_ANSI_T"
+fn rule_suffix((mods, key): &Trigger) -> String {
+    let mut suffix = mods.replace(" | ", "_");
+    if let Some(key) = key {
+        suffix += "_";
+        suffix += key.trim_start_matches("KeyCode::");
+    }
+    suffix
 }
 
 // launch/url/shell/send/before+after action -> Action::* expression.
@@ -157,25 +172,24 @@ fn main() {
     // App blocks: every top-level table; "global" is the base layer.
     let apps: Vec<(&str, &Value)> = root.iter().map(|(k, v)| (k.as_str(), v)).collect();
 
-    // Every trigger any block defines, deduplicated and sorted.
-    let triggers: BTreeSet<&str> = apps
-        .iter()
-        .filter_map(|(_, block)| block.as_table())
-        .flat_map(|block| block.keys().map(String::as_str))
-        .collect();
-
-    let keys = || triggers.iter().filter(|t| !is_chord(t));
-    let chords = || triggers.iter().filter(|t| is_chord(t));
+    // Every (block, action) grouped by the trigger it matches, so spelling variants
+    // of one shortcut end up in one table instead of silently shadowing each other.
+    let mut rules: BTreeMap<Trigger, Vec<(&str, &Value)>> = BTreeMap::new();
+    for (app, block) in &apps {
+        for (trig, act) in block.as_table().into_iter().flatten() {
+            let rows = rules.entry(parse_trigger(trig)).or_default();
+            assert!(!rows.iter().any(|(a, _)| a == app), "[{app}] defines {trig} twice (spelled differently)");
+            rows.push((app, act));
+        }
+    }
 
     // === Codegen: RULES_* tables ===
     // One table per trigger: a (block, action) row for every block that defines it;
     // the "global" row is the fallback.
-    let rule_tables: String = triggers
+    let rule_tables: String = rules
         .iter()
-        .map(|trig| {
-            let rows = apps
-                .iter()
-                .filter_map(|(app, block)| block.get(trig).map(|act| format!("({}, {})", quote_str(app), action(act))));
+        .map(|(trig, rows)| {
+            let rows = rows.iter().map(|(app, act)| format!("({}, {})", quote_str(app), action(act)));
             table(&format!("const RULES_{}: Rules", rule_suffix(trig)), rows)
         })
         .collect();
@@ -183,15 +197,15 @@ fn main() {
     // === Codegen: KEY_RULES / CHORDS ===
     let key_rules = table(
         "const KEY_RULES: &[(Mods, Key, Rules)]",
-        keys().map(|trig| {
-            let (mods, key) = split_combo(trig);
-            format!("({mods}, {key}, RULES_{})", rule_suffix(trig))
+        rules.keys().filter_map(|trig| {
+            let (mods, key) = trig;
+            key.as_ref().map(|key| format!("({mods}, {key}, RULES_{})", rule_suffix(trig)))
         }),
     );
     // Modifier-only triggers.
     let chord_rules = table(
         "const CHORDS: &[(Mods, Rules)]",
-        chords().map(|trig| format!("({}, RULES_{})", chord_mods(trig), rule_suffix(trig))),
+        rules.keys().filter(|(_, key)| key.is_none()).map(|trig| format!("({}, RULES_{})", trig.0, rule_suffix(trig))),
     );
 
     // === Codegen: SUMMARY banner ===
