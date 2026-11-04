@@ -99,19 +99,27 @@ pub fn release_mods(mods: Mods) {
     }
 }
 
+// Start `cmd` without waiting for it; a thread reaps it when it exits, so it
+// doesn't linger as a zombie for the lifetime of this long-running agent.
+fn spawn(cmd: &mut Command) {
+    if let Ok(mut child) = cmd.spawn() {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
 pub fn launch(app: &str) {
     log::debug!("launch {app}");
-    let _ = Command::new("open").arg("-a").arg(app).spawn();
+    spawn(Command::new("open").arg("-a").arg(app));
 }
 
 pub fn open_url(url: &str) {
     log::debug!("openUrl {url}");
-    let _ = Command::new("open").arg("-g").arg(url).spawn();
+    spawn(Command::new("open").arg("-g").arg(url));
 }
 
 pub fn shell(cmd: &str) {
     log::debug!("shell: {cmd}");
-    let _ = Command::new("sh").arg("-c").arg(cmd).spawn();
+    spawn(Command::new("sh").arg("-c").arg(cmd));
 }
 
 /// Max time the `before` command may block the event tap (all typing waits on it).
