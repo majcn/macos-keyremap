@@ -13,7 +13,7 @@
 # define it (e.g. "Cmd+[" only remapped in Terminal).
 
 [global]
-"Option+1"  = { launch = "Zen" }
+"Option+1"  = { launch = "Safari" }
 "Option+2"  = { launch = "Finder" }
 "Option+3"  = { launch = "Terminal" }
 "Fn+Ctrl"   = { url = "rectangle://execute-action?name=maximize" }
@@ -48,7 +48,7 @@
 "F13" = { send = "Cmd+[" }
 "F14" = { send = "Cmd+]" }
 
-["company.thebrowser.Browser"]
+["com.apple.Safari"]
 "F13" = { send = "Cmd+[" }
 "F14" = { send = "Cmd+]" }
 
