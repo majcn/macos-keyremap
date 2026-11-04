@@ -3,14 +3,16 @@
 # Layout: one table per app (section header = bundle id). `[global]` is the base
 # layer that applies everywhere; per-app blocks override it.
 #   trigger = action     where  trigger = "Mod+...+Key"
-# Mods: Cmd Option Ctrl Shift Fn.   Keys: key::* names + [ ] - \ ` 1 2 3 Left Right Tab
+# Mods: Cmd Option Ctrl Shift Fn.   Keys: key::* names + [ ] - \ ` 1 2 3 Left Right Tab T
 # Actions: { launch = "App" } | { shell = "cmd" } | { send = "Mod+Key" } | { url = "..." }
+#   { before = "cmd", after = "cmd", delay_ms = 250 }: run `before`, let the key
+#   through, then `after` (with `before`'s output in $BEFORE). Only in its app block.
 #   send + `hold = true`: keep the sent modifiers down until the trigger's are
 #   released (for Ctrl+Tab-style switchers: hold Cmd, tap ` repeatedly).
 #
 # A modifier-only trigger (e.g. "Fn+Ctrl") is a chord.
-# A `send` trigger with no `[global]` entry is passed through for apps that don't
-# define it (e.g. "Cmd+[" only remapped in Terminal).
+# A trigger with no `[global]` entry is passed through for apps that don't define
+# it (e.g. "Cmd+[" only remapped in Terminal, "Cmd+T" only in Finder).
 
 [global]
 "Option+1"  = { launch = "Safari" }
@@ -66,3 +68,8 @@
 "F14"   = { send = "Ctrl+Shift+-" }
 "Cmd+[" = { send = "Ctrl+-" }
 "Cmd+]" = { send = "Ctrl+Shift+-" }
+
+["com.apple.finder"]
+# Cmd+T opens the new tab in the current folder (not Home): remember the front
+# window's folder, let Cmd+T through, then point the new tab at it.
+"Cmd+T" = { before = "osascript -e 'tell application \"Finder\" to POSIX path of (target of front Finder window as alias)'", after = "osascript -e 'tell application \"Finder\" to set target of front Finder window to (POSIX file (system attribute \"BEFORE\") as alias)'", delay_ms = 250 }

@@ -9,7 +9,7 @@ modifier-only chord, or a mouse side-button surfaced as a function key (e.g. F13
 - `keymap.toml` — **the only file you edit.** All shortcuts as data.
 - `build.rs` — compiles keymap.toml into Rust tables (`$OUT_DIR/keymap.rs`) + a
   startup banner. Has the `mod_name` / `key_name` token tables.
-- `src/config.rs` — dispatch engine (`Action` enum, `run`, `send_for_frontmost`). Rarely changes.
+- `src/config.rs` — dispatch engine (`Action` enum, `pick` = row for frontmost app, `run`). Rarely changes.
 - `src/macos.rs` — macOS glue via the `core-graphics` crate: `send_keystroke`/`launch`/`shell`/`frontmost`, key codes, flags.
 - `src/main.rs` — the CGEventTap engine (`core-graphics` tap + `core-foundation` run loop).
 - `install.sh` / `uninstall.sh` — LaunchAgent (autostart). `make-cert.sh` — signing.
@@ -31,8 +31,10 @@ One table per app: `[global]` is the base layer, bundle-ids override it.
 
 - **Trigger / send value**: `"Mod+...+Key"`. Mods: `Cmd Option Ctrl Shift Fn`.
   Keys: `key::*` names plus `[ ] - \ 1 2 3 Left Right Tab`, ``` ` ``` (add more in `build.rs`).
-- **Actions**: `{ launch }`, `{ shell }`, `{ send }`, `{ url }`.
-- A `send` trigger with no `[global]` row passes through for apps that don't define it.
+- **Actions**: `{ launch }`, `{ shell }`, `{ send }`, `{ url }`, `{ before, after, delay_ms }`
+  (run `before`, let the key through, then `after` with `$BEFORE` = its output).
+- Every trigger compiles to a per-app `RULES_*` table: frontmost app's row wins,
+  else `[global]`, else the key passes through.
 - Bundle-id headers contain dots → quote the whole key (`["com.apple.Terminal"]`),
   else TOML parses them as nested tables.
 

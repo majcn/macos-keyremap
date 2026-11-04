@@ -36,9 +36,11 @@ block overrides it for that app. Rebuild after editing (`./install.sh` or
 
 - **Trigger** — `"Mod+…+Key"`. Mods: `Cmd Option Ctrl Shift Fn`. Keys: `key::*`
   names plus `[ ] - \ 1 2 3 Left Right Tab`, ``` ` ``` (add more in `build.rs` / `src/macos.rs`).
-- **Actions** — `{ launch = "App" }`, `{ shell = "cmd" }`, `{ send = "Mod+Key" }`, `{ url = "…" }`.
+- **Actions** — `{ launch = "App" }`, `{ shell = "cmd" }`, `{ send = "Mod+Key" }`, `{ url = "…" }`,
+  `{ before = "cmd", after = "cmd", delay_ms = 250 }` (run `before`, let the key through,
+  then `after` with `before`'s output in `$BEFORE`).
 - A modifier-only trigger (e.g. `Fn+Ctrl`) is a **chord**.
-- A `send` trigger with no `[global]` row passes through for apps that don't define it
+- Any trigger with no `[global]` row passes through for apps that don't define it
   (e.g. `Cmd+[` is only overridden in Terminal / VS Code).
 - Bundle-id headers with dots must be quoted (`["com.apple.Terminal"]`), else TOML
   reads the dots as nested tables.

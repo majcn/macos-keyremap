@@ -1,7 +1,11 @@
 //! macOS plumbing: synthesize keystrokes, launch apps, run shell commands,
 //! read the frontmost app.
 
+use std::io::Read;
 use std::process::Command;
+use std::process::Stdio;
+use std::time::Duration;
+use std::time::Instant;
 
 use core_graphics::event::CGEvent;
 use core_graphics::event::CGEventFlags;
@@ -108,6 +112,44 @@ pub fn open_url(url: &str) {
 pub fn shell(cmd: &str) {
     log::debug!("shell: {cmd}");
     let _ = Command::new("sh").arg("-c").arg(cmd).spawn();
+}
+
+/// Max time the `before` command may block the event tap (all typing waits on it).
+const BEFORE_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// Run `before` and wait for it, then — if it succeeded and printed something — run
+/// `after` after `delay_ms` with that output in `$BEFORE`. The caller lets the
+/// original key through in between. `before` runs inside the tap callback, so it's
+/// killed after [`BEFORE_TIMEOUT`] (e.g. a hung Finder) and `after` is skipped.
+pub fn run_around(before: &str, after: &'static str, delay_ms: u64) {
+    log::debug!("before: {before}");
+    let Ok(mut child) = Command::new("sh").arg("-c").arg(before).stdout(Stdio::piped()).spawn() else { return };
+    let deadline = Instant::now() + BEFORE_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                log::warn!("before timed out, skipping after: {before}");
+                let _ = child.kill();
+                let _ = child.wait(); // reap
+                return;
+            }
+        }
+    };
+    let mut output = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_string(&mut output);
+    }
+    let output = output.trim().to_owned();
+    if !status.success() || output.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(delay_ms));
+        log::debug!("after: {after}");
+        let _ = Command::new("sh").arg("-c").arg(after).env("BEFORE", output).status();
+    });
 }
 
 /// Bundle id of the frontmost app, e.g. "com.apple.Terminal".

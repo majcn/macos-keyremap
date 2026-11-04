@@ -1,5 +1,5 @@
 //! Dispatch engine. Edit shortcuts in **keymap.toml** (not here) — build.rs
-//! turns that into the KEY_RULES / CHORDS / NAV_* tables this consumes.
+//! turns that into the KEY_RULES / CHORDS / RULES_* tables this consumes.
 
 use crate::macos::Key;
 use crate::macos::Mods;
@@ -25,9 +25,14 @@ pub enum Action {
     Launch(&'static str),
     OpenUrl(&'static str),
     Shell(&'static str),
-    // Rows are (bundle id, key, mods, hold); the "global" row is the fallback.
-    Send(&'static [(&'static str, Key, Mods, Hold)]),
+    // Run `before`, let the key through, then run `after` (with `before`'s output
+    // in $BEFORE) after `delay_ms`.
+    Around { before: &'static str, after: &'static str, delay_ms: u64 },
+    Send(Key, Mods, Hold),
 }
+
+/// One trigger's actions: (bundle id, action) rows; the "global" row is the fallback.
+pub type Rules = &'static [(&'static str, Action)];
 
 include!(concat!(env!("OUT_DIR"), "/keymap.rs"));
 
@@ -42,11 +47,12 @@ pub fn on_key_down(code: Key, flags: Mods) -> bool {
     // F-keys/arrows, numeric-pad on arrows, non-coalesced on most keys — and any
     // modifier we're holding ourselves.
     let mods = flags & (CMD | OPT | CTRL | SHIFT) & !HELD.load(Ordering::Relaxed);
-    match KEY_RULES.iter().find(|(m, k, _)| *m == mods && *k == code) {
+    KEY_RULES
+        .iter()
+        .find(|(m, k, _)| *m == mods && *k == code)
+        .and_then(|(_, _, rules)| pick(rules))
         // Pass `mods` (held modifiers) so a `send` won't re-press one already down.
-        Some((_, _, act)) => run(act, mods),
-        None => false,
-    }
+        .is_some_and(|act| run(act, mods))
 }
 
 pub fn on_flags_changed(flags: Mods) {
@@ -61,13 +67,15 @@ pub fn on_flags_changed(flags: Mods) {
     }
 
     let mods = flags & (CMD | OPT | CTRL | SHIFT | FN) & !HELD.load(Ordering::Relaxed);
-    for (i, (m, act)) in CHORDS.iter().enumerate() {
+    for (i, (m, rules)) in CHORDS.iter().enumerate() {
         let bit = 1u32 << i;
         let fired = FIRED.load(Ordering::Relaxed) & bit != 0;
         if mods == *m {
             if !fired {
                 FIRED.fetch_or(bit, Ordering::Relaxed);
-                run(act, 0);
+                if let Some(act) = pick(rules) {
+                    run(act, 0);
+                }
             }
         } else if mods & *m != *m {
             // Re-arm only once a required modifier is gone, so adding/removing an
@@ -77,38 +85,38 @@ pub fn on_flags_changed(flags: Mods) {
     }
 }
 
-fn run(act: &Action, held: Mods) -> bool {
+/// The frontmost app's action (app row wins, else "global"), or None so the
+/// original key passes through. Only asks for the frontmost app if an app row exists.
+fn pick(rules: Rules) -> Option<&'static Action> {
+    let mut global = None;
+    let mut front: Option<String> = None;
+    for (bundle, act) in rules {
+        if *bundle == "global" {
+            global = Some(act);
+        } else if *bundle == front.get_or_insert_with(macos::frontmost).as_str() {
+            log::debug!("{bundle} rule");
+            return Some(act);
+        }
+    }
+    global.inspect(|_| log::debug!("global rule"))
+}
+
+/// Returns false to let the original key through.
+fn run(act: &Action, user: Mods) -> bool {
     match act {
         Action::Launch(app) => macos::launch(app),
         Action::OpenUrl(url) => macos::open_url(url),
         Action::Shell(cmd) => macos::shell(cmd),
-        Action::Send(table) => return send_for_frontmost(table, held),
+        Action::Around { before, after, delay_ms } => {
+            macos::run_around(before, after, *delay_ms);
+            return false; // the original key always passes through
+        }
+        Action::Send(code, mods, hold) => {
+            log::debug!("send key {code:#x} mods {mods:#x}");
+            send(*code, *mods, *hold, user);
+        }
     }
     true
-}
-
-/// Send this trigger's keystroke for the frontmost app (app row wins, else
-/// "global"). Returns false when nothing matches, so the original key passes through.
-fn send_for_frontmost(table: &[(&str, Key, Mods, Hold)], user: Mods) -> bool {
-    let mut global: Option<(Key, Mods, Hold)> = None;
-    let mut front: Option<String> = None;
-    for &(bundle, code, mods, hold) in table {
-        if bundle == "global" {
-            global = Some((code, mods, hold));
-        } else if bundle == front.get_or_insert_with(macos::frontmost).as_str() {
-            log::debug!("{bundle} → key {code:#x} mods {mods:#x}");
-            send(code, mods, hold, user);
-            return true;
-        }
-    }
-    match global {
-        Some((code, mods, hold)) => {
-            log::debug!("global → key {code:#x} mods {mods:#x}");
-            send(code, mods, hold, user);
-            true
-        }
-        None => false,
-    }
 }
 
 // `user` = the trigger's modifiers the user is physically holding.

@@ -4,9 +4,9 @@
 //!
 //! keymap.toml is one by-app map: `global` is the base layer, bundle-id blocks
 //! override it. Each entry is `trigger -> action` where trigger is "Mod+...+Key"
-//! and action is {launch}/{shell}/{send}. `send` actions can vary per app and
-//! are compiled into per-trigger lookup tables (NAV_*); modifier-only triggers
-//! (e.g. Fn+Ctrl) become chords.
+//! and action is {launch}/{url}/{shell}/{send}/{before,after}. Every trigger is
+//! compiled into a per-trigger table of (block, action) rows (RULES_*), picked by
+//! frontmost app at runtime; modifier-only triggers (e.g. Fn+Ctrl) become chords.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -44,6 +44,7 @@ fn key_name(tok: &str) -> &str {
         "Left" => "LEFT_ARROW",
         "Right" => "RIGHT_ARROW",
         "Tab" => "TAB",
+        "T" => "ANSI_T",
         other => other, // already a KeyCode::* name, e.g. F13
     }
 }
@@ -77,7 +78,7 @@ fn chord_mods(s: &str) -> String {
 }
 
 // Valid ident suffix for a trigger: "Cmd+[" -> "CMD_ANSI_LEFT_BRACKET"
-fn nav_suffix(s: &str) -> String {
+fn rule_suffix(s: &str) -> String {
     let parts: Vec<&str> = s.split('+').collect();
     let (key, mods) = parts.split_last().unwrap();
     let mut tokens = mods.to_vec();
@@ -85,7 +86,7 @@ fn nav_suffix(s: &str) -> String {
     tokens.join("_").to_uppercase()
 }
 
-// launch/url/shell/send action -> Action::* expression.
+// launch/url/shell/send/before+after action -> Action::* expression.
 fn action(value: &Value) -> String {
     let obj = value.as_table().unwrap_or_else(|| panic!("action must be a table: {value}"));
     let field = |name| obj.get(name).and_then(Value::as_str);
@@ -95,11 +96,18 @@ fn action(value: &Value) -> String {
         format!("Action::OpenUrl({})", quote_str(url))
     } else if let Some(cmd) = field("shell") {
         format!("Action::Shell({})", quote_str(cmd))
+    } else if let (Some(before), Some(after)) = (field("before"), field("after")) {
+        let delay_ms = obj.get("delay_ms").and_then(Value::as_integer).unwrap_or(250);
+        format!(
+            "Action::Around {{ before: {}, after: {}, delay_ms: {delay_ms} }}",
+            quote_str(before),
+            quote_str(after)
+        )
     } else if let Some(combo) = field("send") {
         let (mods, key) = split_combo(combo);
-        format!("Action::Send(&[({}, {key}, {mods}, {})])", quote_str("global"), hold_of(obj))
+        format!("Action::Send({key}, {mods}, {})", hold_of(obj))
     } else {
-        panic!("expected a launch/url/shell/send action: {value}");
+        panic!("expected a launch/url/shell/send/before+after action: {value}");
     }
 }
 
@@ -118,6 +126,8 @@ fn action_label(value: &Value) -> String {
     } else if let Some(combo) = field("send") {
         let hold = if hold_of(obj) { " (hold)" } else { "" };
         format!("{combo}{hold}")
+    } else if field("before").is_some() {
+        "before → after".into()
     } else {
         "?".into()
     }
@@ -126,11 +136,6 @@ fn action_label(value: &Value) -> String {
 // `hold = true` on a send: keep its modifiers down while the trigger's are held.
 fn hold_of(obj: &toml::map::Map<String, Value>) -> bool {
     obj.get("hold").and_then(Value::as_bool).unwrap_or(false)
-}
-
-// The send string for (block, trigger), if that entry is a send action.
-fn send_of<'a>(block: &'a Value, trig: &str) -> Option<&'a str> {
-    block.get(trig).and_then(|a| a.get("send")).and_then(Value::as_str)
 }
 
 fn table(decl: &str, rows: impl IntoIterator<Item = String>) -> String {
@@ -151,7 +156,6 @@ fn main() {
 
     // App blocks: every top-level table; "global" is the base layer.
     let apps: Vec<(&str, &Value)> = root.iter().map(|(k, v)| (k.as_str(), v)).collect();
-    let global = &cfg["global"];
 
     // Every trigger any block defines, deduplicated and sorted.
     let triggers: BTreeSet<&str> = apps
@@ -160,54 +164,34 @@ fn main() {
         .flat_map(|block| block.keys().map(String::as_str))
         .collect();
 
-    // === Lookups shared by the codegen sections ===
-    // An action for a trigger, preferring the global layer.
-    let action_of = |trig: &str| -> &Value {
-        global
-            .get(trig)
-            .or_else(|| apps.iter().find_map(|(_, block)| block.get(trig)))
-            .unwrap_or_else(|| panic!("no action for {trig}"))
-    };
     let keys = || triggers.iter().filter(|t| !is_chord(t));
     let chords = || triggers.iter().filter(|t| is_chord(t));
 
-    // === Codegen: NAV_* send tables ===
-    // One table per send trigger; the "global" row is the fallback.
-    let nav_tables: String = keys()
-        .filter_map(|trig| {
-            let rows: Vec<String> = apps
+    // === Codegen: RULES_* tables ===
+    // One table per trigger: a (block, action) row for every block that defines it;
+    // the "global" row is the fallback.
+    let rule_tables: String = triggers
+        .iter()
+        .map(|trig| {
+            let rows = apps
                 .iter()
-                .filter_map(|(app, block)| send_of(block, trig).map(|send| (*app, block, send)))
-                .map(|(app, block, send)| {
-                    let (mods, key) = split_combo(send);
-                    let hold = hold_of(block[trig].as_table().unwrap());
-                    format!("({}, {key}, {mods}, {hold})", quote_str(app))
-                })
-                .collect();
-            let decl = format!("const NAV_{}: &[(&str, Key, Mods, Hold)]", nav_suffix(trig));
-            (!rows.is_empty()).then(|| table(&decl, rows))
+                .filter_map(|(app, block)| block.get(trig).map(|act| format!("({}, {})", quote_str(app), action(act))));
+            table(&format!("const RULES_{}: Rules", rule_suffix(trig)), rows)
         })
         .collect();
 
-    // === Codegen: KEY_RULES ===
-    // Send triggers dispatch to their NAV table; others run launch/shell.
+    // === Codegen: KEY_RULES / CHORDS ===
     let key_rules = table(
-        "const KEY_RULES: &[(Mods, Key, Action)]",
+        "const KEY_RULES: &[(Mods, Key, Rules)]",
         keys().map(|trig| {
             let (mods, key) = split_combo(trig);
-            if apps.iter().any(|(_, block)| send_of(block, trig).is_some()) {
-                format!("({mods}, {key}, Action::Send(NAV_{}))", nav_suffix(trig))
-            } else {
-                format!("({mods}, {key}, {})", action(action_of(trig)))
-            }
+            format!("({mods}, {key}, RULES_{})", rule_suffix(trig))
         }),
     );
-
-    // === Codegen: CHORDS ===
     // Modifier-only triggers.
     let chord_rules = table(
-        "const CHORDS: &[(Mods, Action)]",
-        chords().map(|trig| format!("({}, {})", chord_mods(trig), action(action_of(trig)))),
+        "const CHORDS: &[(Mods, Rules)]",
+        chords().map(|trig| format!("({}, RULES_{})", chord_mods(trig), rule_suffix(trig))),
     );
 
     // === Codegen: SUMMARY banner ===
@@ -224,7 +208,7 @@ fn main() {
     let summary = format!("pub const SUMMARY: &str = {};\n", quote_str(&banner));
 
     // === Write generated source ===
-    let generated = format!("{nav_tables}{key_rules}{chord_rules}{summary}");
+    let generated = format!("{rule_tables}{key_rules}{chord_rules}{summary}");
     let dest = Path::new(&std::env::var("OUT_DIR").unwrap()).join("keymap.rs");
     fs::write(dest, generated).unwrap();
 }
