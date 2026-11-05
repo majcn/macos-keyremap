@@ -103,12 +103,12 @@ fn rule_suffix((mods, key): &Trigger) -> String {
 
 // Each action kind's fields; the first one names the kind.
 const ACTION_FIELDS: &[&[&str]] =
-    &[&["launch"], &["url"], &["shell"], &["send", "hold"], &["before", "after", "delay_ms"]];
+    &[&["launch"], &["url"], &["shell"], &["send", "hold"], &["before", "after"]];
 
 // launch/url/shell/send/before+after action -> Action::* expression.
 fn action(value: &Value) -> String {
     let obj = value.as_table().unwrap_or_else(|| panic!("action must be a table: {value}"));
-    // Reject typos (`dealy_ms`) and mixed kinds instead of silently ignoring them.
+    // Reject typos (`aftr`) and mixed kinds instead of silently ignoring them.
     if let Some(fields) = ACTION_FIELDS.iter().find(|fields| obj.contains_key(fields[0]))
         && let Some(bad) = obj.keys().find(|k| !fields.contains(&k.as_str()))
     {
@@ -122,12 +122,7 @@ fn action(value: &Value) -> String {
     } else if let Some(cmd) = field("shell") {
         format!("Action::Shell({})", quote_str(cmd))
     } else if let (Some(before), Some(after)) = (field("before"), field("after")) {
-        let delay_ms = obj.get("delay_ms").and_then(Value::as_integer).unwrap_or(250);
-        format!(
-            "Action::Around {{ before: {}, after: {}, delay_ms: {delay_ms} }}",
-            quote_str(before),
-            quote_str(after)
-        )
+        format!("Action::Around {{ before: {}, after: {} }}", quote_str(before), quote_str(after))
     } else if let Some(combo) = field("send") {
         let (mods, key) = split_combo(combo);
         format!("Action::Send({key}, {mods}, {})", hold_of(obj))

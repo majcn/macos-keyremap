@@ -37,8 +37,8 @@ block overrides it for that app. Rebuild after editing (`./install.sh` or
 - **Trigger** — `"Mod+…+Key"`. Mods: `Cmd Option Ctrl Shift Fn`. Keys: `key::*`
   names plus `[ ] - \ 1 2 3 Left Right Tab`, ``` ` ``` (add more in `build.rs` / `src/macos.rs`).
 - **Actions** — `{ launch = "App" }`, `{ shell = "cmd" }`, `{ send = "Mod+Key" }`, `{ url = "…" }`,
-  `{ before = "cmd", after = "cmd", delay_ms = 250 }` (run `before`, let the key through,
-  then `after` with `before`'s output in `$BEFORE`).
+  `{ before = "cmd", after = "sleep 0.25; cmd" }` (run `before`, let the key through,
+  then `after` in the background with `before`'s output in `$BEFORE`).
 - A modifier-only trigger (e.g. `Fn+Ctrl`) is a **chord**.
 - Any trigger with no `[global]` row passes through for apps that don't define it
   (e.g. `Cmd+[` is only overridden in Terminal / VS Code).

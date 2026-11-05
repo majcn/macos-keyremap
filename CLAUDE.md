@@ -31,8 +31,9 @@ One table per app: `[global]` is the base layer, bundle-ids override it.
 
 - **Trigger / send value**: `"Mod+...+Key"`. Mods: `Cmd Option Ctrl Shift Fn`.
   Keys: `key::*` names plus `[ ] - \ 1 2 3 Left Right Tab`, ``` ` ``` (add more in `build.rs`).
-- **Actions**: `{ launch }`, `{ shell }`, `{ send }`, `{ url }`, `{ before, after, delay_ms }`
-  (run `before`, let the key through, then `after` with `$BEFORE` = its output).
+- **Actions**: `{ launch }`, `{ shell }`, `{ send }`, `{ url }`, `{ before, after }`
+  (run `before`, let the key through, then `after` in the background with
+  `$BEFORE` = its output; wait for the app with `sleep` inside `after`).
 - Every trigger compiles to a per-app `RULES_*` table: frontmost app's row wins,
   else `[global]`, else the key passes through.
 - Bundle-id headers contain dots → quote the whole key (`["com.apple.Terminal"]`),

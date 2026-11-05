@@ -126,10 +126,10 @@ pub fn shell(cmd: &str) {
 const BEFORE_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// Run `before` and wait for it, then — if it succeeded and printed something — run
-/// `after` after `delay_ms` with that output in `$BEFORE`. The caller lets the
+/// `after` in the background with that output in `$BEFORE`. The caller lets the
 /// original key through in between. `before` runs inside the tap callback, so it's
 /// killed after [`BEFORE_TIMEOUT`] (e.g. a hung Finder) and `after` is skipped.
-pub fn run_around(before: &str, after: &'static str, delay_ms: u64) {
+pub fn run_around(before: &str, after: &'static str) {
     log::debug!("before: {before}");
     let Ok(mut child) = Command::new("sh").arg("-c").arg(before).stdout(Stdio::piped()).spawn() else { return };
     let deadline = Instant::now() + BEFORE_TIMEOUT;
@@ -154,7 +154,6 @@ pub fn run_around(before: &str, after: &'static str, delay_ms: u64) {
         return;
     }
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(delay_ms));
         log::debug!("after: {after}");
         let _ = Command::new("sh").arg("-c").arg(after).env("BEFORE", output).status();
     });

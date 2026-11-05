@@ -26,8 +26,8 @@ pub enum Action {
     OpenUrl(&'static str),
     Shell(&'static str),
     // Run `before`, let the key through, then run `after` (with `before`'s output
-    // in $BEFORE) after `delay_ms`.
-    Around { before: &'static str, after: &'static str, delay_ms: u64 },
+    // in $BEFORE) in the background — put a `sleep` in it to wait for the app.
+    Around { before: &'static str, after: &'static str },
     Send(Key, Mods, Hold),
 }
 
@@ -107,8 +107,8 @@ fn run(act: &Action, user: Mods) -> bool {
         Action::Launch(app) => macos::launch(app),
         Action::OpenUrl(url) => macos::open_url(url),
         Action::Shell(cmd) => macos::shell(cmd),
-        Action::Around { before, after, delay_ms } => {
-            macos::run_around(before, after, *delay_ms);
+        Action::Around { before, after } => {
+            macos::run_around(before, after);
             return false; // the original key always passes through
         }
         Action::Send(code, mods, hold) => {

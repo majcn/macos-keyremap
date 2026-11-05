@@ -5,8 +5,9 @@
 #   trigger = action     where  trigger = "Mod+...+Key"
 # Mods: Cmd Option Ctrl Shift Fn.   Keys: key::* names + [ ] - \ ` 1 2 3 Left Right Tab T
 # Actions: { launch = "App" } | { shell = "cmd" } | { send = "Mod+Key" } | { url = "..." }
-#   { before = "cmd", after = "cmd", delay_ms = 250 }: run `before`, let the key
-#   through, then `after` (with `before`'s output in $BEFORE). Only in its app block.
+#   { before = "cmd", after = "sleep 0.25; cmd" }: run `before`, let the key through,
+#   then `after` in the background (with `before`'s output in $BEFORE). Only in its
+#   app block. `before` blocks typing, so keep it fast; `after` can wait/sleep.
 #   send + `hold = true`: keep the sent modifiers down until the trigger's are
 #   released (for Ctrl+Tab-style switchers: hold Cmd, tap ` repeatedly).
 #
@@ -72,4 +73,4 @@
 ["com.apple.finder"]
 # Cmd+T opens the new tab in the current folder (not Home): remember the front
 # window's folder, let Cmd+T through, then point the new tab at it.
-"Cmd+T" = { before = "osascript -e 'tell application \"Finder\" to POSIX path of (target of front Finder window as alias)'", after = "osascript -e 'tell application \"Finder\" to set target of front Finder window to (POSIX file (system attribute \"BEFORE\") as alias)'", delay_ms = 250 }
+"Cmd+T" = { before = "osascript -e 'tell application \"Finder\" to POSIX path of (target of front Finder window as alias)'", after = "sleep 0.25; osascript -e 'tell application \"Finder\" to set target of front Finder window to (POSIX file (system attribute \"BEFORE\") as alias)'" }
