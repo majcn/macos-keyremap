@@ -81,7 +81,7 @@ signing identity:
 `install.sh` writes `~/Library/LaunchAgents/si.majcn.keyremap.plist` pointing at the
 release binary, then loads it. After the first install, grant **Accessibility** and
 **Input Monitoring** to the binary (the script prints the exact path), then
-`launchctl kickstart -k gui/$(id -u)/si.majcn.keyremap`. Logs: `/tmp/keyremap.err.log`.
+`launchctl kickstart -k gui/$(id -u)/si.majcn.keyremap`. Logs: `~/Library/Logs/keyremap.err.log`.
 
 Because launchd (not a terminal) runs it, the permission grants attach to the binary
 itself. Re-run `./install.sh` after code changes to rebuild and reload.

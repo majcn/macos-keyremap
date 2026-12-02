@@ -8,6 +8,7 @@ SIGN_ID="keyremap-dev" # self-signed Code Signing cert (see README); keeps TCC g
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" # -P resolves the symlink
 BIN="$DIR/target/release/keyremap"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+LOG="$HOME/Library/Logs/keyremap"
 DOMAIN="gui/$(id -u)"
 KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 
@@ -45,8 +46,8 @@ cat > "$PLIST" <<EOF
     <key>EnvironmentVariables</key> <dict><key>RUST_LOG</key><string>warn</string></dict>
     <key>RunAtLoad</key>         <true/>
     <key>KeepAlive</key>         <true/>
-    <key>StandardOutPath</key>   <string>/tmp/keyremap.out.log</string>
-    <key>StandardErrorPath</key> <string>/tmp/keyremap.err.log</string>
+    <key>StandardOutPath</key>   <string>$LOG.out.log</string>
+    <key>StandardErrorPath</key> <string>$LOG.err.log</string>
 </dict>
 </plist>
 EOF
@@ -66,5 +67,5 @@ One-time permissions (grant to the BINARY, since launchd runs it, not a terminal
     • Input Monitoring → +  $BIN
 Then re-kick it:  launchctl kickstart -k $DOMAIN/$LABEL
 
-Logs:  tail -f /tmp/keyremap.err.log
+Logs:  tail -f $LOG.err.log
 EOF
