@@ -55,6 +55,12 @@
 "F13" = { send = "Cmd+[" }
 "F14" = { send = "Cmd+]" }
 
+["dev.zed.Zed"]
+"F13"   = { send = "Ctrl+-" }
+"F14"   = { send = "Ctrl+Shift+-" }
+"Cmd+[" = { send = "Ctrl+-" }
+"Cmd+]" = { send = "Ctrl+Shift+-" }
+
 ["com.microsoft.VSCode"]
 "F13"   = { send = "Ctrl+-" }
 "F14"   = { send = "Ctrl+Shift+-" }
